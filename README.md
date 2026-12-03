@@ -29,3 +29,61 @@ and `tool_specs` list connect those requests to the functions in `tools/`.
 Follow the Project 4 page to create your `agent-work` branch and add `gitpython`.
 Install the finished project in this same environment so the `chat` command uses
 your changes.
+Trying:
+    total_with_tax([10, 20], 0.1)
+Expecting:
+    33.0
+ok
+1 items had no tests:
+    totals
+1 items passed all tests:
+   1 tests in totals.total_with_tax
+1 tests in 2 items.
+1 passed and 0 failed.
+Test passed.
+commit 3b0506ba17aaea253f64cfc884c0af478552b4ab
+Author: Quinn Dillon <qdillon29@cmc.edu>
+Date:   Wed Dec 2 20:20:54 2026 -0800
+
+    [docchat] fix total_with_tax
+---
+ totals.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/totals.py b/totals.py
+index c585b49..d5ae5a0 100644
+--- a/totals.py
++++ b/totals.py
+@@ -4,4 +4,4 @@ def total_with_tax(prices, tax_rate):
+     >>> total_with_tax([10, 20], 0.1)
+     33.0
+     """
+-    return round(sum(prices) + tax_rate, 2)
++    return round(sum(prices) * (1 + tax_rate), 2)
+\ No newline at end of file
+fence = chr(96) * 3
+test_result = open('/tmp/test_result.txt', encoding='utf-8').read()
+commit = open('/tmp/commit.txt', encoding='utf-8').read()
+
+section = f"""
+## Example agent edit
+
+Problem: `total_with_tax` in `totals.py` added the tax rate to the sum instead of multiplying, so the doctest `total_with_tax([10, 20], 0.1)` returned 30.1 instead of 33.0.
+
+This edit was made by calling the `write_file` tool directly because I couldn't get my API to work. I wrote the fix manually, and the tool wrote the file and made the commit.
+
+Test result:
+
+{fence}text
+{test_result.rstrip()}
+{fence}
+
+Commit:
+
+{fence}text
+{commit.rstrip()}
+{fence}
+"""
+
+with open('README.md', 'a', encoding='utf-8') as readme:
+    readme.write(section)
