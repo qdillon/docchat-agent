@@ -1,17 +1,30 @@
-"""A terminal assistant that can read files and run four local tools."""
+"""A terminal assistant that can read files and run local tools."""
 import argparse
 import json
 import os
 import shlex
+import subprocess
+import sys
 
+import git
 from dotenv import load_dotenv
 from groq import Groq
 from tools.calculate import calculate
 from tools.ls import ls
 from tools.cat import cat
 from tools.grep import grep
+from tools.doctests import doctests
+from tools.write_file import write_file
+from tools.write_files import write_files
+from tools.rm import rm
 
-functions = {'calculate': calculate, 'ls': ls, 'cat': cat, 'grep': grep}
+functions = {
+    'calculate': calculate, 'ls': ls, 'cat': cat, 'grep': grep,
+    'doctests': doctests, 'write_file': write_file,
+    'write_files': write_files, 'rm': rm,
+}
+TOOL_ERRORS = (KeyError, ValueError, TypeError, OSError,
+               subprocess.SubprocessError, git.exc.GitError)
 tool_specs = [
     {'type': 'function', 'function': {
         'name': 'calculate', 'description': 'Evaluate an arithmetic expression.',
@@ -29,6 +42,34 @@ tool_specs = [
         'parameters': {'type': 'object', 'properties': {
             'regex': {'type': 'string'}, 'path': {'type': 'string'}},
             'required': ['regex', 'path']}}},
+    {'type': 'function', 'function': {
+        'name': 'doctests',
+        'description': 'Run verbose doctests on a Python file and return the full report.',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string'}}, 'required': ['path']}}},
+    {'type': 'function', 'function': {
+        'name': 'write_file',
+        'description': 'Write a UTF-8 file, or apply a unified diff instead of contents, '
+                       'then commit. Returns the doctest report for Python files.',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string'}, 'contents': {'type': 'string'},
+            'commit_message': {'type': 'string'}, 'diff': {'type': 'string'}},
+            'required': ['path', 'commit_message']}}},
+    {'type': 'function', 'function': {
+        'name': 'write_files',
+        'description': 'Write or patch several files in one commit. Returns doctest '
+                       'reports for every Python file.',
+        'parameters': {'type': 'object', 'properties': {
+            'files': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'path': {'type': 'string'}, 'contents': {'type': 'string'},
+                'diff': {'type': 'string'}}, 'required': ['path']}},
+            'commit_message': {'type': 'string'}},
+            'required': ['files', 'commit_message']}}},
+    {'type': 'function', 'function': {
+        'name': 'rm',
+        'description': 'Delete files matching a path or glob and commit the deletion.',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string'}}, 'required': ['path']}}},
 ]
 
 
@@ -54,6 +95,15 @@ class Chat:
         """Start an empty conversation; see the class example."""
         self.messages = []
 
+    def load_instructions(self):
+        """Add AGENTS.md, read through the cat tool, when the file exists."""
+        if os.path.isfile('AGENTS.md'):
+            text = functions['cat']('AGENTS.md')
+            self.messages.append({
+                'role': 'system',
+                'content': f'Instructions from AGENTS.md:\n{text}',
+            })
+
     def send_message(self, text):
         """Run tool requests until the model answers; see the class example."""
         load_dotenv()
@@ -72,14 +122,26 @@ class Chat:
                 try:
                     arguments = json.loads(call.function.arguments)
                     result = functions[call.function.name](**arguments)
-                except (KeyError, ValueError, TypeError, OSError) as error:
+                except TOOL_ERRORS as error:
                     result = f'Tool error: {error}'
                 self.messages.append({
                     'role': 'tool', 'tool_call_id': call.id, 'content': str(result),
                 })
 
 
-def repl():
+def in_git_root():
+    """Return True when the current directory is the root of a Git working tree."""
+    try:
+        top = subprocess.run(
+            ['git', 'rev-parse', '--show-toplevel'],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return False
+    return os.path.realpath(top) == os.path.realpath(os.getcwd())
+
+
+def repl(chat=None):
     """Run manual commands without an API key, or send questions to the model.
 
     >>> from unittest.mock import patch
@@ -89,7 +151,7 @@ def repl():
     >>> with patch('builtins.input', side_effect=KeyboardInterrupt):
     ...     repl()
     """
-    chat = Chat()
+    chat = chat or Chat()
     try:
         while True:
             text = input('chat> ')
@@ -97,7 +159,7 @@ def repl():
                 name, *arguments = shlex.split(text[1:])
                 try:
                     result = functions[name](*arguments)
-                except (KeyError, ValueError, TypeError, OSError) as error:
+                except TOOL_ERRORS as error:
                     result = f'Tool error: {error}'
                 print(result)
                 chat.messages.append({'role': 'user', 'content': text})
@@ -113,17 +175,23 @@ def main():
 
     >>> import sys
     >>> from unittest.mock import patch
-    >>> with patch.object(sys, 'argv', ['chat']), patch(__name__ + '.repl') as loop:
+    >>> with patch.object(sys, 'argv', ['chat']), patch(__name__ + '.in_git_root',
+    ...         return_value=True), patch(__name__ + '.repl') as loop:
     ...     main()
     ...     loop.assert_called_once()
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('message', nargs='?')
     args = parser.parse_args()
+    if not in_git_root():
+        print('Error: run chat from the root of a Git working tree.')
+        sys.exit(1)
+    chat = Chat()
+    chat.load_instructions()
     if args.message:
-        print(Chat().send_message(args.message))
+        print(chat.send_message(args.message))
     else:
-        repl()
+        repl(chat)
 
 
 if __name__ == '__main__':
